@@ -33,6 +33,20 @@ use windows::core::Result;
 use windows::Win32::System::WinRT::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
+/// Milliseconds until the computer is measured again; `None` when nobody would see it. `looks`: how often it was since somebody could see it.
+fn measure_every(on_bar: bool, opened: bool, game: bool, looks: u32) -> Option<u64> {
+    match () {
+        _ if !on_bar && !opened => None,
+        // What is there may be old. The processor's load needs two looks.
+        _ if looks == 0 => Some(0),
+        _ if looks == 1 => Some(250),
+        _ if opened => Some(1000),
+        // A game needs the computer more than the bar does.
+        _ if game => Some(5000),
+        _ => Some(2000),
+    }
+}
+
 /// Things that happen at a time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tick {
@@ -203,6 +217,8 @@ pub struct App {
     pub revealed: Option<isize>,
     pub game: bool,
     visible: bool,
+    /// How often the computer was measured since the numbers came into view.
+    looks: u32,
     /// The player whose sound moves the bars.
     listening: Option<String>,
     used: (String, i64),
@@ -312,6 +328,7 @@ impl App {
             revealed: None,
             game: false,
             visible: true,
+            looks: 0,
             listening: None,
             used: (String::new(), util::now()),
             said: (String::new(), Instant::now()),
@@ -485,29 +502,25 @@ impl App {
         crate::uia::publish(self);
     }
 
+    /// Can the whole bar be seen on some screen? Next to a game it can, on another one.
+    fn on_show(&self) -> bool {
+        self.visible && self.screens.iter().any(|s| s.side == Side::Here)
+    }
     /// Start and stop whatever costs something, depending on what is on show.
     fn demand(&mut self) {
-        let bar = self.visible && !self.game && self.screens.iter().any(|s| s.side == Side::Here);
         let widget = match self.shown.panel.as_ref().map(|p| &p.what) {
             Some(What::Widget(i)) => Some(*i),
             _ => None,
         };
         let measured = |i: &Island| matches!(i, Island::Memory | Island::Cpu | Island::Disk | Island::Network);
-        let stats = widget.is_some_and(|i| measured(&i)) || bar && self.st.cfg.bar.order.iter().any(measured);
-        if stats && !self.waiting(Tick::Stats) {
-            // Real numbers as soon as possible: the processor's load needs two looks.
-            self.after(
-                Tick::Stats,
-                if self.st.cpu.len() < 2 {
-                    250
-                } else if widget.is_some() {
-                    1000
-                } else {
-                    2000
-                },
-            );
-        } else if !stats {
+        let on_bar = self.on_show() && self.st.cfg.bar.order.iter().any(measured);
+        if let Some(ms) = measure_every(on_bar, widget.is_some_and(|i| measured(&i)), self.game, self.looks) {
+            if !self.waiting(Tick::Stats) {
+                self.after(Tick::Stats, ms);
+            }
+        } else {
             self.cancel(Tick::Stats);
+            self.looks = 0;
         }
         // The second hand: a running timer, or a song that is being looked at.
         let home = self.shown.panel.as_ref().is_some_and(|p| p.what == What::Home);
@@ -559,12 +572,12 @@ impl App {
                 self.dirty |= topic::TIMER | if self.shown.panel.as_ref().is_some_and(|p| p.what == What::Home) { topic::MEDIA } else { 0 };
             }
             Tick::Stats => {
+                self.looks = self.looks.saturating_add(1);
                 let widget = match self.shown.panel.as_ref().map(|p| &p.what) {
                     Some(What::Widget(i)) => Some(*i),
                     _ => None,
                 };
-                let bar = self.visible && !self.game && self.screens.iter().any(|s| s.side == Side::Here);
-                let disk_bar = bar && self.st.cfg.bar.order.contains(&Island::Disk);
+                let disk_bar = self.on_show() && self.st.cfg.bar.order.contains(&Island::Disk);
                 let ask = StatsAsk {
                     disks: widget == Some(Island::Disk) || disk_bar,
                     disk_activity: widget == Some(Island::Disk) || disk_bar && self.st.cfg.bar.disk == DiskShows::Activity,
@@ -2264,6 +2277,21 @@ fn active_levels(listening: bool, playing: bool, incoming: [f32; os::audio::BAND
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_bar_next_to_a_game_is_still_measured() {
+        assert_eq!(measure_every(true, false, true, 30), Some(5000));
+        assert_eq!(measure_every(true, false, false, 30), Some(2000));
+        assert_eq!(measure_every(false, true, true, 30), Some(1000));
+        assert_eq!(measure_every(false, false, true, 30), None);
+    }
+    /// Such as when Win brings the bar back over a game.
+    #[test]
+    fn old_numbers_are_replaced_at_once() {
+        assert_eq!(measure_every(true, false, true, 0), Some(0));
+        assert_eq!(measure_every(true, false, true, 1), Some(250));
+        assert_eq!(measure_every(true, false, true, 2), Some(5000));
+    }
 
     #[test]
     fn step_aside_survives_native_start_menu_until_focus_leaves() {
