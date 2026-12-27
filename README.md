@@ -188,8 +188,8 @@ may be left out. For several accounts, give a list of these, or `{"accounts": [.
 
 - Virtual desktops and Win+Tab stay with Windows.
 - Night light and casting have no public interface, so those tiles open the page Windows has for them.
-- While a program that runs as administrator is in front, Windows keeps its keys from normal programs, so the Windows key and
-  Alt+Tab behave as usual there.
+- While a program that runs as administrator is in front, Windows keeps its keys from normal programs, and some games do the same. Then the
+  Start menu of Windows may be seen for a moment before the one of Smooth takes its place. Alt+Tab and the other keys behave as usual there.
 - Some parts have only been tested with made-up data, because the computer they were written on does not have the hardware:
   battery, laptop brightness, joining a Wi-Fi network.
 - Not tried at all: touch screens, input method editors, games in exclusive full screen, ARM64.
