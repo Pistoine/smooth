@@ -485,27 +485,21 @@ fn is_start_host(exe: &str) -> bool {
 pub fn start_host(h: isize) -> bool {
     h != 0 && process_path(pid(hwnd(h))).is_some_and(|p| is_start_host(&p))
 }
-/// Can one of them be seen? `h` is the one in front. It may be there without a trace, when nobody else wants the keyboard.
-pub fn start_open(h: isize) -> bool {
+/// Can the Start menu of Windows be seen?
+pub fn start_open() -> bool {
     use windows::Win32::System::Com::*;
     use windows::Win32::UI::Shell::{AppVisibility, IAppVisibility};
+    // SAFETY: only asks, and the object is ours.
+    unsafe { CoCreateInstance::<_, IAppVisibility>(&AppVisibility, None, CLSCTX_ALL).and_then(|v| v.IsLauncherVisible()) }.is_ok_and(|v| v.as_bool())
+}
+/// Let Windows close its Start menu. It opens if it is closed, so look first. While it is open, Windows gives nobody else
+/// the keyboard, whoever asks.
+pub fn close_start() {
+    // SAFETY: the message carries no pointer, and a window that is gone is an error.
     unsafe {
-        let seen = |w: HWND| IsWindowVisible(w).as_bool() && !cloaked(w);
-        if seen(hwnd(h)) {
-            return true;
+        if let Ok(w) = FindWindowW(w!("Shell_TrayWnd"), None) {
+            let _ = PostMessageW(Some(w), WM_SYSCOMMAND, WPARAM(SC_TASKLIST as usize), LPARAM(0));
         }
-        let told = CoCreateInstance::<_, IAppVisibility>(&AppVisibility, None, CLSCTX_ALL).and_then(|v| v.IsLauncherVisible());
-        if told.is_ok_and(|v| v.as_bool()) {
-            return true;
-        }
-        let mut after = None;
-        while let Ok(w) = FindWindowExW(None, after, w!("Windows.UI.Core.CoreWindow"), None) {
-            if seen(w) && start_host(id(w)) {
-                return true;
-            }
-            after = Some(w);
-        }
-        false
     }
 }
 

@@ -124,8 +124,10 @@ that Win is down, and what it would have done with Win+E and the like is done by
 are taken, everything else stays with Windows.
 
 The hook hears nothing at all while a program that runs as administrator is in front, and some games have the same effect. There Windows opens its own Start, whatever
-we do. But it also tells everybody which window comes to the front. When that is its Start or its search, and the key is ours, our Start opens and takes the
-keyboard, and theirs closes by itself, as it does whenever another window comes forward (`shell/start.rs`). If ours was open already, the key was meant to close it.
+we do. But it also tells everybody which window comes to the front. When that is its Start, and the key is ours, ours takes its place (`shell/start.rs`).
+While theirs is open nobody else gets the keyboard, so Explorer is told to close it first. Then the program from before is in front again, and one that runs as
+administrator does not give the keyboard away either. But whoever hears a shortcut of its own may come to the front, so the shell presses one while theirs is still
+open (`keys::knock`). If ours was open already, the key was meant to close it.
 
 Not everything that changes the volume is a key. A gesture on the touchpad goes straight to Explorer, which shows its bubble. When that window
 appears and the volume changes at the same moment, the window is hidden and the pill speaks instead (`core/bubble.rs`). One without the other is

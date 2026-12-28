@@ -83,6 +83,8 @@ pub enum Tick {
     TrayClick,
     /// Is the Start menu of Windows there although the key is ours?
     Start,
+    /// Does ours have the keyboard, now that it has taken its place?
+    StartKeys,
     /// Give a tray app time to take focus or finish exiting.
     TrayMenu,
 }
@@ -617,6 +619,7 @@ impl App {
             }
             Tick::Cover => taskbar::cover_again(),
             Tick::Start => self.replace_start(),
+            Tick::StartKeys => self.check_start(),
             Tick::Tip => self.show_tip(),
             Tick::Unhover => {
                 if self.soft {

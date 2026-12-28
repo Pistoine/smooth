@@ -318,6 +318,27 @@ thread_local! {
 
 const OURS: usize = 0x534d_4f4f;
 
+/// A key that no keyboard has, and the shortcuts made of it: alone, and while Ctrl is still down from Ctrl+Esc.
+const KNOCK: VIRTUAL_KEY = VIRTUAL_KEY(0x97);
+const KNOCKS: [(i32, HOT_KEY_MODIFIERS); 2] = [(0x5301, MOD_NOREPEAT), (0x5302, HOT_KEY_MODIFIERS(MOD_NOREPEAT.0 | MOD_CONTROL.0))];
+/// Press a shortcut of our own. Windows lets whoever hears its shortcut come to the front, even over a program that runs as
+/// administrator. That one must not be in front right now, or the key is not heard. End it with `knocked`.
+pub fn knock() {
+    // SAFETY: the shortcuts belong to this thread, and the array lives through the call.
+    unsafe {
+        for (id, with) in KNOCKS {
+            let _ = RegisterHotKey(None, id, with, KNOCK.0 as u32);
+        }
+        SendInput(&[press(KNOCK, false), press(KNOCK, true)], size_of::<INPUT>() as i32);
+    }
+}
+pub fn knocked() {
+    for (id, _) in KNOCKS {
+        // SAFETY: one that is not there is an error, nothing more.
+        let _ = unsafe { UnregisterHotKey(None, id) };
+    }
+}
+
 /// False if Windows did not take it.
 fn mask_key() -> bool {
     const NOTHING: VIRTUAL_KEY = VIRTUAL_KEY(0xE8);
@@ -371,6 +392,11 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                         }
                     }
                     let v = m.step(k.vkCode as u16, down, &on, k.time, injected);
+                    // Before the shell hears of the key: it may put a program that runs as administrator in front, and then
+                    // Windows takes no keys from us.
+                    if v.mask {
+                        mask_key();
+                    }
                     if v.key == Some(Key::Native(VK_S.0, true)) {
                         SNIP.store(GetTickCount64(), Relaxed);
                     }
@@ -383,9 +409,6 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                     }
                     v
                 });
-                if v.mask {
-                    mask_key();
-                }
                 if v.swallow {
                     return LRESULT(1);
                 }

@@ -1041,7 +1041,12 @@ impl App {
             }
         };
         match k {
-            Key::Win => toggle(self, What::Start, true),
+            Key::Win => {
+                toggle(self, What::Start, true);
+                if self.panel().is_none() {
+                    self.theirs.key_closed_ours();
+                }
+            }
             Key::Search => toggle(self, What::Start, false),
             Key::Clips => toggle(self, What::Clips, false),
             Key::Sound => toggle(self, What::Quick(Quick::Sound), false),
