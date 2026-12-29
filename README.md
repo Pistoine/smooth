@@ -228,6 +228,44 @@ your computer and from the status line of Claude Code, which you can connect and
 signs in anywhere for them. The pictures of people in notifications come from the list of notifications Windows keeps, which
 is only read while the home panel, the pill or login codes need it.
 
+## What Smooth can see
+
+A bar that takes the place of the taskbar has to look at things most programs leave alone. What is listed here stays on your
+computer.
+
+**Keyboard.** To answer Win, Alt+Tab, Win+V and the volume keys before Windows does, Smooth uses a low-level keyboard hook, and
+every key you press passes through it. Some antivirus programs warn about that. The hook remembers which keys are down at the
+moment, picks out its own shortcuts and passes the rest on. Only while the window switcher is open does it take what you type,
+to filter the list. It writes no keys to the disk and sends them nowhere. It is gone once the Windows key, Alt+Tab, the volume
+keys, Win+V and *Small changes* of the pill are all switched off in the settings. The code is in [`keys.rs`](crates/platform/src/keys.rs).
+
+**Sound.** While music plays and its wave is on the screen, Smooth listens to what your speakers play, to move the bars of the
+wave. Only the heights of five bars leave [that code](crates/platform/src/audio.rs), no sound is kept. It does not record from a microphone or a camera; it
+only asks Windows which programs use one.
+
+**Screen.** The previews of windows are drawn by Windows, and Smooth does not get the pictures. Only the colour picker reads the
+screen: the one pixel under the pointer, until you click or press Esc.
+
+**What it reads of Windows and other programs**
+
+| | |
+|---|---|
+| Notifications, and numbers on icons | `%LOCALAPPDATA%\Microsoft\Windows\Notifications\wpndatabase.db` |
+| Recent files, and the menus of icons | `%APPDATA%\Microsoft\Windows\Recent` |
+| Finished downloads, if switched on | the names of the files in your Downloads folder |
+| Games | the lists of installed games in the `steamapps` folders of Steam |
+| Limits of Codex | `%USERPROFILE%\.codex\sessions`, and the date of `auth.json`, not what is in it |
+| Limits of the Claude app | `plan-usage-history.json` in the folder of the app |
+| T3 Code | `%USERPROFILE%\.t3`, also inside WSL: limits, and the titles and states of threads, not the messages |
+
+**What it changes there**
+
+| | |
+|---|---|
+| `%USERPROFILE%\.claude\settings.json` | the status line, only when you connect Claude Code; the old file is kept as `settings.json.before-smooth` |
+| `%APPDATA%\Microsoft\Windows\Recent` | the shortcut to a file goes when you take the file off the list; the file stays |
+| Registry, for your user only | starting with Windows, the entry to uninstall it, and what you switch from Smooth: dark mode and the night light |
+
 ## Limits from anywhere
 
 *Settings → AI limits → Something else* takes the path of a JSON file or an `https://` address. Whatever can write this
