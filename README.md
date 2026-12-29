@@ -222,9 +222,11 @@ else talks to the network only once you switch it on:
 | AI plan limits | the `https://` addresses you add, if any |
 
 Login codes are found by looking at notifications on your computer, stay there, and are never written to the disk unless you
-pin one. The clipboard list, pictures included, is a folder on your computer and nothing else. It can be switched off, and
-leaves out what password managers mark as private, and text that looks like an access key. AI plan limits come from files T3 Code, the Claude app and Codex keep on
-your computer and from the status line of Claude Code, which you can connect and disconnect in the settings; Smooth never
+pin one. The clipboard list, pictures included, is a folder on your computer and nothing else, encrypted so that only your
+Windows account can open it. A picture you drag out, open or draw on is there as an ordinary file until Smooth closes, for about a day
+at most. The list can be switched off, and leaves out what password managers mark as private, and text that looks like an access key.
+AI plan limits come from files T3 Code, the Claude app and Codex keep on your computer and from the status line of
+Claude Code, which you can connect and disconnect in the settings; Smooth never
 signs in anywhere for them. The pictures of people in notifications come from the list of notifications Windows keeps, which
 is only read while the home panel, the pill or login codes need it.
 

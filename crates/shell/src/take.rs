@@ -20,6 +20,8 @@ use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_SWAPBUTTON};
 /// What is being dragged.
 pub enum Load {
     Files(Vec<String>),
+    /// A picture from the list, which other programs can only read as a copy.
+    Picture(String),
     Text(String),
 }
 
@@ -95,6 +97,7 @@ unsafe fn drag(load: &Load) -> Result<bool> {
     unsafe {
         let data = match load {
             Load::Files(f) => files(f)?,
+            Load::Picture(p) => files(&[smooth_platform::vault::pictures().lend(p)?])?,
             Load::Text(t) => text(t)?,
         };
         let button = if GetSystemMetrics(SM_SWAPBUTTON) != 0 { VK_RBUTTON } else { VK_LBUTTON };

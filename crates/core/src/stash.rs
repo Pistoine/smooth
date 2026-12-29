@@ -317,6 +317,20 @@ impl Stash {
         self.items.retain(|i| !i.passing());
         self.items.len() < n
     }
+    /// What an older version of the program wrote down joins the list. Returns image files that fell out.
+    pub fn adopt(&mut self, old: Stash) -> Vec<String> {
+        self.next = self.items.iter().map(|i| i.id).fold(self.next, u64::max);
+        for i in old.items {
+            if !self.items.iter().any(|x| x.kind == i.kind) {
+                self.next += 1;
+                self.items.push(StashItem { id: self.next, ..i });
+            }
+        }
+        self.items.sort_by_key(|i| std::cmp::Reverse(i.at));
+        let mut gone = self.trim(true);
+        gone.extend(self.trim(false));
+        gone
+    }
     /// Pinned things survive.
     pub fn clear(&mut self) -> Vec<String> {
         let (keep, gone) = std::mem::take(&mut self.items).into_iter().partition(|i| i.pinned);
@@ -422,6 +436,21 @@ mod tests {
         s.items[0].pinned = true;
         s.clear();
         assert_eq!(s.items.len(), 1);
+    }
+    #[test]
+    fn an_older_list_joins_in() {
+        let (mut s, mut old) = (Stash::default(), Stash::default());
+        s.push(text("both"), 5, None);
+        s.push(text("new"), 9, None);
+        old.push(text("both"), 1, None);
+        old.push(text("old"), 7, None);
+        old.items[0].pinned = true;
+        assert!(s.adopt(old).is_empty());
+        assert_eq!(s.items.iter().map(|i| (i.kind.clone(), i.at, i.pinned)).collect::<Vec<_>>(), [(text("new"), 9, false), (text("old"), 7, true), (text("both"), 5, false)]);
+        let mut ids: Vec<_> = s.items.iter().map(|i| i.id).collect();
+        ids.sort();
+        ids.dedup();
+        assert_eq!(ids.len(), 3);
     }
     #[test]
     fn texts_do_not_push_pictures_out() {

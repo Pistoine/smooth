@@ -17,8 +17,10 @@ use smooth_core::i18n::tr;
 use smooth_core::rect;
 use smooth_core::secrets::looks_secret;
 use smooth_core::stash::{is_shot, Picture, Sort, Stash, StashKind};
+use smooth_core::store;
 use smooth_platform::image::Pixels;
-use smooth_platform::{apps, clipboard, keys, util, wins};
+use smooth_platform::{apps, clipboard, keys, util, vault, wins};
+use std::path::Path;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -60,6 +62,25 @@ const AGAIN: Duration = Duration::from_secs(5);
 const SNIPPING: &str = "Microsoft.ScreenSketch_";
 /// How many large pictures stay in memory while the list is open.
 const LARGE: usize = 12;
+
+/// The list from the last time, and the pictures that had to make room in it. Older versions kept it for everybody to read.
+pub fn load_list(path: &Path, most: usize) -> (Stash, Vec<String>) {
+    let mut s: Stash = store::load_as(path, vault::unseal);
+    s.most = Some(most);
+    let (old, mut gone) = (file("stash.json"), vec![]);
+    if old.exists() {
+        gone = s.adopt(store::load(&old));
+        // It goes only once it was read and the new one is there. Until then the next start tries again.
+        if !store::unread(&old) && sealed(&s).and_then(|b| store::write_atomic(path, &b)).is_ok() {
+            let _ = std::fs::remove_file(old);
+        }
+    }
+    (s, gone)
+}
+/// The list as only this user can read it.
+pub fn sealed(s: &Stash) -> std::io::Result<Vec<u8>> {
+    vault::seal(&serde_json::to_vec(s)?)
+}
 
 /// What would stay forever: pictures whose list was lost, and files that were only half written.
 pub fn sweep(stash: &Stash) {
@@ -137,20 +158,21 @@ impl App {
         let gone = self.st.stash.push(k, util::now(), p);
         self.forget_pictures(gone);
     }
+    /// Copies of pictures that nobody can still be waiting for go.
+    pub fn tidy_copies(&self) {
+        if vault::pictures().lending() {
+            util::thread("copies", || vault::pictures().tidy());
+        }
+    }
     /// The list has changed, and these pictures are no longer in it.
     pub fn forget_pictures(&mut self, gone: Vec<String>) {
-        let ours = file("stash");
+        let pictures = vault::pictures();
         for p in gone {
-            let path = std::path::Path::new(&p);
-            if path.starts_with(&ours) {
+            if pictures.holds(&p) {
                 let mut icons = self.st.icons.borrow_mut();
                 icons.remove(&format!("preview:{p}"));
                 icons.remove(&format!("{BIG}{p}"));
-                let _ = std::fs::remove_file(path);
-                // Its folder goes with it; one that is not empty stays by itself.
-                if let Some(dir) = path.parent().filter(|d| *d != ours) {
-                    let _ = std::fs::remove_dir(dir);
-                }
+                pictures.delete(&p);
             }
         }
         if self.st.shot.is_some_and(|s| self.st.stash.get(s.id).is_none()) {
@@ -292,7 +314,7 @@ impl App {
             StashKind::Code { code, .. } => return clipboard::write_secret(self.link_host(), code),
             StashKind::Text(t) => Some(clipboard::Clip::Text(t.clone())),
             StashKind::Files(f) => Some(f.iter().filter(|f| std::path::Path::new(f).exists()).cloned().collect::<Vec<_>>()).filter(|f| !f.is_empty()).map(clipboard::Clip::Files),
-            StashKind::Image(p) => std::fs::read(p).ok().map(clipboard::Clip::Png),
+            StashKind::Image(p) => vault::pictures().read(p).ok().map(clipboard::Clip::Png),
         };
         match clip {
             Some(c) => clipboard::write(self.link_host(), &c),
@@ -453,7 +475,9 @@ impl App {
         self.close(false);
         self.drop_shot();
         util::thread("edit", move || {
-            apps::draw_on(&path);
+            if let Ok(p) = vault::pictures().lend(&path) {
+                apps::draw_on(&p);
+            }
         });
     }
 
@@ -464,7 +488,7 @@ impl App {
         let load = match &item.kind {
             StashKind::Text(t) | StashKind::Code { code: t, .. } => Load::Text(t.clone()),
             StashKind::Files(f) => Load::Files(f.clone()),
-            StashKind::Image(p) => Load::Files(vec![p.clone()]),
+            StashKind::Image(p) => Load::Picture(p.clone()),
         };
         // What hangs on the pointer: the picture, or a scrap with the text or the name on it.
         let face = item.face().and_then(|p| [BIG, "preview:"].iter().find_map(|k| self.st.icons.borrow().get(&format!("{k}{p}")).cloned().flatten()));

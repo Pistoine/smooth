@@ -153,7 +153,7 @@ const LOOK: u64 = 6 * 60 * 60_000;
 const CONFIG: &str = "config.toml";
 const TODOS: &str = "todos.json";
 const OWN: &str = "events.json";
-const STASH: &str = "stash.json";
+const STASH: &str = "stash.dat";
 const SCREEN: &str = "screen.json";
 const HABITS: &str = "habits.json";
 
@@ -413,8 +413,8 @@ impl App {
         st.user = util::user_name();
         st.todos = store::load(&file(TODOS));
         st.own = store::load(&file(OWN));
-        st.stash = store::load(&file(STASH));
-        st.stash.most = Some(st.cfg.feeds.remember);
+        let (stash, gone) = crate::clips::load_list(&file(STASH), st.cfg.feeds.remember);
+        st.stash = stash;
         st.screen = store::load(&file(SCREEN));
         st.habits = store::load(&file(HABITS));
         st.contrast = util::contrast();
@@ -531,9 +531,8 @@ impl App {
             quit: false,
         };
         a.tidy();
-        if a.st.stash.forget_codes() {
-            a.unsaved.stash = true;
-            a.after(Tick::Save, 1000);
+        if a.st.stash.forget_codes() || !gone.is_empty() {
+            a.forget_pictures(gone);
         }
         crate::clips::sweep(&a.st.stash);
         a.look();
@@ -858,6 +857,7 @@ impl App {
                 self.look_at_keyboard();
                 self.screen_time();
                 self.expire_clips();
+                self.tidy_copies();
                 self.after(Tick::Minute, (60 - self.st.now.rem_euclid(60)) as u64 * 1000 + 20);
             }
             Tick::Clock => {
@@ -3427,7 +3427,7 @@ impl App {
             ok &= to.save(file(OWN), &st.own).is_ok();
         }
         if u.stash {
-            ok &= to.save(file(STASH), &st.stash).is_ok();
+            ok &= crate::clips::sealed(&st.stash).and_then(|b| to.write(file(STASH), b)).is_ok();
         }
         if u.screen {
             ok &= to.save(file(SCREEN), &st.screen).is_ok();
@@ -3471,6 +3471,7 @@ impl App {
         win::destroy(self.host);
         self.screen_time();
         self.save_now();
+        smooth_platform::vault::pictures().take_back(Duration::ZERO);
         audio::stop_listening();
         keys::stop();
         tray::stop();

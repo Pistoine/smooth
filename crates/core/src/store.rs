@@ -17,9 +17,12 @@ static UNREAD: Mutex<Vec<PathBuf>> = Mutex::new(vec![]);
 /// replace with the next save, so a file that is busy is tried again, and one that is not proper
 /// text is copied to `.bad` first.
 pub fn read(path: &Path) -> Option<String> {
+    read_as(path, Ok)
+}
+fn read_as(path: &Path, open: impl Fn(Vec<u8>) -> std::io::Result<Vec<u8>>) -> Option<String> {
     for wait in [0, 50, 150, 400, 900] {
         std::thread::sleep(Duration::from_millis(wait));
-        match std::fs::read(path) {
+        match std::fs::read(path).and_then(&open) {
             Ok(b) => {
                 if let Some(b) = b.strip_prefix(&[0xff, 0xfe]) {
                     // What Notepad calls Unicode. Keep the original before any lossy recovery, as for UTF-8.
@@ -47,6 +50,10 @@ pub fn read(path: &Path) -> Option<String> {
     }
     None
 }
+/// Whether a file is still there that nobody could read.
+pub fn unread(path: &Path) -> bool {
+    UNREAD.lock().unwrap().iter().any(|p| p == path)
+}
 
 /// Puts a file aside as `.bad`, with the time of now: it would keep its old one, and how long ago this happened matters.
 fn keep_bad(path: &Path, copy: bool) -> std::io::Result<()> {
@@ -63,7 +70,11 @@ fn keep_bad(path: &Path, copy: bool) -> std::io::Result<()> {
 /// Reads a file, or gives the default. A file that makes no sense is kept as `.bad`, also when most of it does:
 /// of a list only the entries are left out that nobody can read.
 pub fn load<T: DeserializeOwned + Default>(path: &Path) -> T {
-    let Some(text) = read(path) else { return T::default() };
+    load_as(path, Ok)
+}
+/// The same for a file that has to be opened first, such as an encrypted one.
+pub fn load_as<T: DeserializeOwned + Default>(path: &Path, open: impl Fn(Vec<u8>) -> std::io::Result<Vec<u8>>) -> T {
+    let Some(text) = read_as(path, open) else { return T::default() };
     if let Ok(all) = serde_json::from_str(&text) {
         return all;
     }
@@ -351,14 +362,31 @@ mod tests {
         // As a backup or a virus scanner may hold it: nobody else can read it or move it.
         let held = std::fs::OpenOptions::new().read(true).share_mode(0).open(&p).unwrap();
         assert!(load::<Vec<i32>>(&p).is_empty());
+        assert!(unread(&p));
         assert!(save(&p, &vec![4]).is_err() && !bad.exists());
         drop(held);
         save(&p, &vec![4]).unwrap();
+        assert!(!unread(&p));
         assert_eq!((std::fs::read_to_string(&bad).unwrap().as_str(), load::<Vec<i32>>(&p)), ("[1,2,3]", vec![4]));
         // Only once: from here on it is our own.
         save(&p, &vec![5]).unwrap();
         assert_eq!(std::fs::read_to_string(&bad).unwrap(), "[1,2,3]");
         let _ = (std::fs::remove_file(&p), std::fs::remove_file(&bad));
+    }
+    #[test]
+    fn what_cannot_be_opened_is_kept() {
+        let p = std::env::temp_dir().join(format!("smooth-open-{}.dat", std::process::id()));
+        let bad = p.with_extension("bad");
+        let turned = |mut b: Vec<u8>| {
+            b.reverse();
+            Ok(b)
+        };
+        std::fs::write(&p, "]2,1[").unwrap();
+        assert_eq!(load_as::<Vec<i32>>(&p, turned), [1, 2]);
+        assert!(p.exists() && !bad.exists());
+        assert!(load_as::<Vec<i32>>(&p, |_| Err(std::io::ErrorKind::InvalidData.into())).is_empty());
+        assert_eq!((p.exists(), std::fs::read_to_string(&bad).unwrap().as_str()), (false, "]2,1["));
+        let _ = std::fs::remove_file(&bad);
     }
     #[test]
     fn one_bad_entry_does_not_cost_the_list() {

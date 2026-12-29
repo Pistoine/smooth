@@ -4,6 +4,7 @@ use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::Graphics::Imaging::*;
 use windows::Win32::System::Com::*;
+use windows::Win32::UI::Shell::SHCreateMemStream;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 /// Premultiplied BGRA.
@@ -138,13 +139,15 @@ pub fn decode(bytes: &[u8], max: u32) -> Result<Pixels> {
     }
 }
 pub fn save_png(path: &std::path::Path, p: &Pixels) -> Result<()> {
+    Ok(std::fs::write(path, encode_png(p)?)?)
+}
+pub fn encode_png(p: &Pixels) -> Result<Vec<u8>> {
     unsafe {
         let f = wic()?;
         let bmp = f.CreateBitmapFromMemory(p.w, p.h, &GUID_WICPixelFormat32bppPBGRA, p.w * 4, &p.bgra)?;
         let c = f.CreateFormatConverter()?;
         c.Initialize(&bmp, &GUID_WICPixelFormat32bppBGRA, WICBitmapDitherTypeNone, None, 0.0, WICBitmapPaletteTypeCustom)?;
-        let s = f.CreateStream()?;
-        s.InitializeFromFilename(&HSTRING::from(path.as_os_str()), GENERIC_WRITE.0)?;
+        let s = SHCreateMemStream(None).ok_or(Error::from(E_OUTOFMEMORY))?;
         let e = f.CreateEncoder(&GUID_ContainerFormatPng, std::ptr::null())?;
         e.Initialize(&s, WICBitmapEncoderNoCache)?;
         let mut fr = None;
@@ -156,7 +159,14 @@ pub fn save_png(path: &std::path::Path, p: &Pixels) -> Result<()> {
         fr.SetPixelFormat(&mut fmt)?;
         fr.WriteSource(&c, std::ptr::null())?;
         fr.Commit()?;
-        e.Commit()
+        e.Commit()?;
+        let mut n = 0;
+        s.Seek(0, STREAM_SEEK_END, Some(&mut n))?;
+        s.Seek(0, STREAM_SEEK_SET, None)?;
+        let (mut b, mut got) = (vec![0u8; n as usize], 0);
+        s.Read(b.as_mut_ptr() as _, b.len() as u32, Some(&mut got)).ok()?;
+        b.truncate(got as usize);
+        Ok(b)
     }
 }
 
@@ -388,6 +398,14 @@ mod tests {
             }
         }
         assert!(for_light(&tile).is_none(), "a white app tile with a coloured logo");
+    }
+    #[test]
+    fn a_picture_survives_being_written() {
+        unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).ok().unwrap() };
+        let p = Pixels { w: 3, h: 2, bgra: (0..24).map(|i| if i % 4 == 3 { 255 } else { i * 9 }).collect() };
+        let b = encode_png(&p).unwrap();
+        assert!(b.starts_with(b"\x89PNG"));
+        assert_eq!(decode(&b, 0).unwrap(), p);
     }
     #[test]
     fn blur_keeps_brightness() {

@@ -190,6 +190,10 @@ pub fn clips(link: &Link) -> Sender<()> {
     let (tx, rx) = channel::<()>();
     let link = link.clone();
     thread("clipboard", move || {
+        // What was left from the last time, or by an older version.
+        let pictures = os::vault::pictures();
+        pictures.take_back(Duration::ZERO);
+        pictures.seal_all();
         let (reader, mut sequence) = (os::clipboard::reader(), 0);
         while rx.recv().is_ok() {
             // Some programs clear it first and open it again to fill it, and would find us in the way.
@@ -229,16 +233,14 @@ fn keep_picture(p: &Pixels, png: Option<&[u8]>, from: &str) -> Option<Copied> {
     // Versions before 0.4 had no folders.
     let old = own.with_extension("png");
     let there = || std::fs::read_dir(&own).ok()?.flatten().map(|e| e.path()).find(|p| p.extension().is_some_and(|e| e == "png"));
-    let path = match Some(old).filter(|o| o.exists()).or_else(there) {
+    // One that Windows no longer opens is of no use to anybody, and written again.
+    let path = match Some(old).filter(|o| o.exists()).or_else(there).filter(|p| os::vault::read(p).is_ok()) {
         Some(p) => p,
         None => {
-            std::fs::create_dir_all(&own).ok()?;
             let what = if shot { tr("Screenshot") } else { tr("Picture") };
             let path = own.join(format!("{what} {}.png", date::stamp(os::util::local_now())));
-            match png {
-                Some(b) => smooth_core::store::write_atomic(&path, b).ok()?,
-                None => os::image::save_png(&path, p).ok()?,
-            }
+            let made = if png.is_none() { os::image::encode_png(p).ok()? } else { vec![] };
+            os::vault::save(&path, png.unwrap_or(&made)).ok()?;
             path
         }
     };
@@ -256,7 +258,10 @@ pub fn reads(link: &Link) {
 }
 pub fn words(link: &Link, path: String) {
     let link = link.clone();
-    thread("words", move || link.send(Msg::Words(os::ocr::read(&path).map(|l| read_text(&l)).map_err(|e| e.message()))));
+    thread("words", move || {
+        let lines = os::vault::pictures().read(&path).map_err(Into::into).and_then(|b| os::ocr::read(&b));
+        link.send(Msg::Words(lines.map(|l| read_text(&l)).map_err(|e: windows::core::Error| e.message())));
+    });
 }
 
 /// Measures the computer when asked. `None`: nobody looks any more.

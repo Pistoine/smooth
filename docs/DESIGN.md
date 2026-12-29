@@ -225,6 +225,10 @@ Text that looks like an access key, a token or a private key is not remembered (
 or a page about passwords has to stay. The text in a picture is read by Windows on this computer (`platform/ocr.rs`), and QR codes are made by
 `core/qr.rs`, at the lowest level of correction and up to 858 bytes: more would be too fine for the camera of a phone.
 
+None of it is readable on the disk: `platform/vault.rs` has Windows encrypt it for the user (DPAPI). That guards against somebody who gets hold of the
+files, not against a program that runs as the same user. Other programs cannot read such a picture either, so whatever hands one out goes through
+`Pictures::lend`, which puts a copy in `out`. `take_back` removes the copies when Smooth starts and closes and after a day, and first keeps what was drawn on them.
+
 Pasting is a short wait rather than an action. The thing goes on the clipboard, the window from before gets the keyboard back, and Ctrl+V is only
 pressed once that window has had it for a moment and *every key is up*. An Enter still held down would repeat in the other window, and in a chat that
 sends the message. If the window does not come, or runs as administrator, it stays with copying, and the pill says so.
@@ -503,9 +507,11 @@ In `%LOCALAPPDATA%\Smooth` (or the folder in `SMOOTH_HOME`):
 | | |
 |---|---|
 | `config.toml` | settings; read again when somebody else changes it; a wrong value falls back alone, an unreadable file is kept as `config.broken.toml` |
-| `todos.json`, `events.json`, `stash.json`, `screen.json` | your data |
+| `todos.json`, `events.json`, `screen.json` | your data |
+| `stash.dat` | the clipboard list, encrypted; older versions had a readable `stash.json`, which is taken over and deleted |
 | `habits.json` | what was chosen in the search for which letters: the last 400, only apps, tools and pages of the settings |
-| `stash` | the pictures that were copied |
+| `stash` | the pictures that were copied, encrypted |
+| `out` | readable copies of pictures other programs were given |
 | `taskbar.txt` | there only while the taskbar is hidden |
 | `timer.json` | there only during an update: the timer that was running |
 | `update.json` | which version ran last, and which one you have been told about |

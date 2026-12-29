@@ -14,7 +14,7 @@ use smooth_core::start::{StartPins, Tile};
 use smooth_core::stash::StashKind;
 use smooth_core::store::{OwnEvent, Todo};
 use smooth_core::{feeds, quickadd, Rect};
-use smooth_platform::{apps, audio, clipboard, desks, media, net, notify, power, stats, taskbar, tray, util, wallpaper, wins};
+use smooth_platform::{apps, audio, clipboard, desks, media, net, notify, power, stats, taskbar, tray, util, vault, wallpaper, wins};
 use std::time::{Duration, Instant};
 use windows::Win32::UI::Input::KeyboardAndMouse::VK_SHIFT;
 
@@ -631,7 +631,9 @@ impl App {
                         // Our own panel should not be in the picture.
                         std::thread::sleep(Duration::from_millis(350));
                     }
-                    launch(&tools, &u);
+                    if let Ok(u) = vault::pictures().lend(&u) {
+                        launch(&tools, &u);
+                    }
                 });
             }
             Act::Unlist(p) => {
@@ -644,9 +646,12 @@ impl App {
                 self.close(false);
                 let tools = self.st.cfg.tools.clone();
                 // How to select a file is different in every program, so another one shows the folder.
-                util::thread("open", move || match std::path::Path::new(&p).parent().and_then(|d| d.to_str()) {
-                    Some(d) if tools.chosen(Tool::Files).is_some() => launch(&tools, d),
-                    _ => util::reveal(&p),
+                util::thread("open", move || {
+                    let Ok(p) = vault::pictures().lend(&p) else { return };
+                    match std::path::Path::new(&p).parent().and_then(|d| d.to_str()) {
+                        Some(d) if tools.chosen(Tool::Files).is_some() => launch(&tools, d),
+                        _ => util::reveal(&p),
+                    }
                 });
             }
             Act::Copy(t) => {
