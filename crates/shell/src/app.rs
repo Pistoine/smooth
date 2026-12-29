@@ -38,6 +38,7 @@ use std::sync::mpsc::{Receiver, Sender};
 use std::time::{Duration, Instant, SystemTime};
 use windows::core::Result;
 use windows::Win32::System::WinRT::*;
+use windows::Win32::UI::Input::KeyboardAndMouse::{VK_LBUTTON, VK_MBUTTON, VK_RBUTTON};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 /// Milliseconds until the computer is measured again; `None` when nobody would see it. `looks`: how often it was since somebody could see it.
@@ -52,6 +53,18 @@ fn measure_every(on_bar: bool, opened: bool, game: bool, looks: u32) -> Option<u
         _ if game => Some(5000),
         _ => Some(2000),
     }
+}
+
+/// A game in exclusive full screen minimizes itself when a panel takes its keyboard, and Windows then hands that to the next
+/// window. Nobody chose that window, so the panel may have the keyboard back. `opened`: how long ago the panel took it.
+fn lost_to_nobody(opened: Option<Duration>, game_minimized: bool, clicked: bool) -> bool {
+    opened.is_some_and(|t| t < Duration::from_millis(1500)) && game_minimized && !clicked
+}
+
+/// Whether a mouse button was pressed since this was last asked.
+fn clicked() -> bool {
+    // All of them are asked, so that none is remembered for the next time.
+    [VK_LBUTTON, VK_RBUTTON, VK_MBUTTON].map(util::pressed).contains(&true)
 }
 
 /// Things that happen at a time.
@@ -74,6 +87,8 @@ pub enum Tick {
     Rooms,
     /// The pointer has rested on the preview of a window.
     Peek,
+    /// Whether a panel got the keyboard back from the window after a game.
+    Regain,
     Tip,
     /// The pointer has rested on the music in the pill.
     Keys,
@@ -332,6 +347,8 @@ pub struct App {
     pub soft: bool,
     /// Whose keyboard it was before a panel took it.
     pub before: isize,
+    /// When a panel took the keyboard from a game, until it is lost again.
+    took_from_game: Option<Instant>,
     active: bool,
     tray_menu: Option<TrayMenu>,
     passing: Option<Passing>,
@@ -521,6 +538,7 @@ impl App {
             focus_name: String::new(),
             soft: false,
             before: 0,
+            took_from_game: None,
             passing: None,
             active: false,
             tray_menu: None,
@@ -1012,6 +1030,13 @@ impl App {
                 }
                 self.after(Tick::Look, self.pause());
             }
+            Tick::Regain => {
+                // It did not come back, so the panel would stay open without it.
+                let front = wins::foreground();
+                if self.shown.panel.is_some() && !self.soft && !self.panel().is_some_and(in_the_middle) && !self.screens.iter().any(|s| s.input == front) {
+                    self.close(false);
+                }
+            }
             Tick::Cover => taskbar::cover_again(),
             Tick::Tip => self.show_tip(),
             Tick::Peek => self.peek_now(),
@@ -1199,6 +1224,13 @@ impl App {
                 let here = |p: &Option<Panel>| p.as_ref().is_some_and(|p| self.screen(p.monitor).is_none_or(|s| s.input == h));
                 // What is in the middle of the screen is a window of its own, and stays next to the others.
                 if !on && !self.soft && here(&self.shown.panel) && !self.panel().is_some_and(in_the_middle) {
+                    // Only once: a game that wants the keyboard back must get it.
+                    let opened = self.took_from_game.take().map(|t| t.elapsed());
+                    if lost_to_nobody(opened, wins::minimized(self.before), clicked()) {
+                        win::focus(h);
+                        self.after(Tick::Regain, 500);
+                        return;
+                    }
                     self.close(false);
                 } else if !on {
                     if here(&self.shown.menu) {
@@ -2736,6 +2768,11 @@ impl App {
                         self.before = front;
                     }
                     win::focus(h);
+                    if self.game {
+                        // Clicks in the game do not count.
+                        clicked();
+                        self.took_from_game = Some(Instant::now());
+                    }
                 } else if self.before == 0 {
                     // The click that opened it brought us forward already.
                     self.before = self.st.active;
@@ -2882,6 +2919,7 @@ impl App {
             self.hand_back();
         }
         self.before = 0;
+        self.took_from_game = None;
         self.leave_to_game();
     }
     /// While the switcher is open a click anywhere is about it, on every screen. It has no focus to lose that would tell of
@@ -3768,6 +3806,18 @@ fn active_levels(listening: bool, playing: bool, incoming: [f32; os::audio::BAND
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// As Counter-Strike 2 does in exclusive full screen, with the window of Steam behind it.
+    #[test]
+    fn a_panel_survives_a_game_that_minimizes_itself() {
+        let ms = |n| Some(Duration::from_millis(n));
+        assert!(lost_to_nobody(ms(400), true, false));
+        // A click elsewhere, a game that is still there, much later, or no game at all: the panel closes as always.
+        assert!(!lost_to_nobody(ms(400), true, true));
+        assert!(!lost_to_nobody(ms(400), false, false));
+        assert!(!lost_to_nobody(ms(5000), true, false));
+        assert!(!lost_to_nobody(None, true, false));
+    }
 
     #[test]
     fn a_bar_next_to_a_game_is_still_measured() {
